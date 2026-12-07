@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "23 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      - name: Check JavaScript syntax
+        run: |
+          node --check server.js
+          node --check tracing.mjs
+          for file in src/*.js public/*.js; do node --check "$file"; done
+      - name: Run tests
+        run: npm test
+      - name: Build container image
+        run: docker build --tag homelab-career-app:ci .
+      # Trivy from the release tarball with a pinned SHA-256 (not trivy-action/setup-trivy, whose
+      # tags were hijacked in March 2026, GHSA-69fq-xp46-6x23). Upgrade: version + checksums line.
+      - name: Install trivy
+        env:
+          TRIVY_VERSION: 0.77.0
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        run: |
+          curl -fsSLo /tmp/trivy.tgz             "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  /tmp/trivy.tgz" | sha256sum -c -
+          sudo tar -xzf /tmp/trivy.tgz -C /usr/local/bin trivy
+      - name: Trivy (package-lock.json, secrets, image)
+        run: |
+          trivy fs --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress .
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress homelab-career-app:ci
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # Report-only for a first week: read the findings, fix or annotate (`# nosemgrep: <rule>`,
+      # zizmor `# zizmor: ignore[<rule>]`), then make both blocking: add --error to semgrep and
+      # remove the `|| echo` after zizmor. Both run from images pinned by digest (Dependabot does not
+      # update these: bump the tag and digest by hand).
+      - name: Semgrep (own code - injection, XSS, path traversal, unsafe APIs)
+        env:
+          SEMGREP_IMAGE: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$SEMGREP_IMAGE" semgrep scan --metrics=off \
+            --disable-version-check --config p/javascript --config p/nodejs --config p/owasp-top-ten \
+            --config p/sql-injection --config p/xss | tee semgrep.txt
+          { echo '## Semgrep'; echo '```'; cat semgrep.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: zizmor (GitHub Actions workflow security)
+        env:
+          ZIZMOR_IMAGE: ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$ZIZMOR_IMAGE" --config .github/zizmor.yml --offline --format github .github/workflows \
+            || echo "::warning title=zizmor::findings above (report-only for now)"
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v6.2.0
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha,format=long,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v7.4.0
+        id: build
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+      # GitHub stores attestations only for public (or organisation-owned) repositories: on this
+      # private, user-owned one the step always failed after the image was pushed.
+      - if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true

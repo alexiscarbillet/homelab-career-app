@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Example Career Roadmap</title>
+  <!--
+    Example roadmap. In the cluster the real one comes from ROADMAP_FILE. A roadmap page must keep:
+    the stylesheet and script below, #progressText and #progressFill inside .progress-header /
+    .progress-wrapper, a .container, and one checkbox per item inside a <label> with the item text.
+    An item is identified by its text: editing an item's text unticks it.
+  -->
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="progress-container">
+    <div class="progress-wrapper">
+      <div class="progress-header">
+        <span>Roadmap Progress</span>
+        <span class="progress-percentage" id="progressText">0% Completed (0/0)</span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="container">
+    <header>
+      <h1>Example Career Roadmap</h1>
+      <div class="subtitle">Replace this page with your own roadmap (ROADMAP_FILE)</div>
+    </header>
+
+    <div class="timeline">
+      <div class="timeline-item">
+        <div class="timeline-dot"></div>
+        <div class="card">
+          <div class="card-header">
+            <span class="year-title">Point 1: Year one</span>
+            <div>
+              <span class="meta-tag location">Home city</span>
+              <span class="meta-tag">Foundations</span>
+            </div>
+          </div>
+          <ul class="task-list">
+            <li class="task-item">
+              <label>
+                <input type="checkbox" />
+                <span><strong>Target Cert:</strong> Pass a first cloud certification.</span>
+              </label>
+            </li>
+            <li class="task-item">
+              <label>
+                <input type="checkbox" />
+                <span><span class="finance-note">[Savings]:</span> Automate a monthly transfer to an index fund.</span>
+              </label>
+            </li>
+            <li class="task-item">
+              <label>
+                <input type="checkbox" />
+                <span><span class="lang-note">[Languages]:</span> Reach A2 in a new language.</span>
+              </label>
+            </li>
+          </ul>
+          <div class="job-target">
+            <strong>Target Job Focus:</strong> Platform Engineer
+          </div>
+        </div>
+      </div>
+
+      <div class="timeline-item">
+        <div class="timeline-dot"></div>
+        <div class="card">
+          <div class="card-header">
+            <span class="year-title">Point 2: Year two</span>
+            <div>
+              <span class="meta-tag">Growth</span>
+            </div>
+          </div>
+          <ul class="task-list">
+            <li class="task-item">
+              <label>
+                <input type="checkbox" />
+                <span>Lead one project end to end.</span>
+              </label>
+            </li>
+            <li class="task-item yearly-group">
+              <details>
+                <summary>Reading, quarter by quarter</summary>
+                <ul class="task-list">
+                  <li class="task-item">
+                    <label>
+                      <input type="checkbox" />
+                      <span><strong>Q1:</strong> One book on systems design.</span>
+                    </label>
+                  </li>
+                  <li class="task-item">
+                    <label>
+                      <input type="checkbox" />
+                      <span><strong>Q2:</strong> One book on leadership.</span>
+                    </label>
+                  </li>
+                </ul>
+              </details>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
