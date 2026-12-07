@@ -48,3 +48,34 @@ export function identityFromRequest(request, env = process.env) {
 export function userList(value) {
   return new Set((value ?? "").split(",").map((name) => name.trim()).filter(Boolean));
 }
+
+// Refused requests, for the alert AppAuthorizationDenied (homelab-docs alerts). The UI hides what a
+// role may not do, so a refusal means a hand-made request, a stale page or an app bug.
+//   reason "forbidden": a signed-in person tried an action their role does not allow;
+//   reason "unauthenticated": an API call without a personal certificate (device or probe cert).
+// Labels stay bounded: action is a fixed route name, user a certificate CN or "".
+const denials = new Map();
+
+export function recordDenied({ reason, action, identity = null, path = "" }) {
+  const user = identity?.user ?? "";
+  const role = identity?.role ?? "";
+  const key = JSON.stringify([reason, action, user, role]);
+  denials.set(key, (denials.get(key) ?? 0) + 1);
+  console.warn(JSON.stringify({ level: "warn", event: "authz_denied", reason, action, user, role, path }));
+}
+
+export function authzMetrics() {
+  const lines = [
+    "# HELP homelab_authz_denied_total Requests refused by the app's role check.",
+    "# TYPE homelab_authz_denied_total counter"
+  ];
+  for (const [key, count] of denials) {
+    const [reason, action, user, role] = JSON.parse(key);
+    lines.push(`homelab_authz_denied_total{reason="${reason}",action="${action}",user="${user}",role="${role}"} ${count}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function resetAuthzMetrics() {
+  denials.clear();
+}

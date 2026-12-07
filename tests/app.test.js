@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createApp, createMetricsServer } from "../src/app.js";
-import { identityFromRequest } from "../src/identity.js";
+import { identityFromRequest, resetAuthzMetrics } from "../src/identity.js";
 
 const cert = (role, user) => encodeURIComponent(`Subject="OU=${role},CN=${user}"`);
 const ADMIN = { "X-Forwarded-Tls-Client-Cert-Info": cert("admin", "alice") };
@@ -157,3 +157,19 @@ test("serves ROADMAP_FILE and picks up changes without a restart", async (t) => 
   assert.match((await call(baseUrl, "/")).body, /second, longer version/);
 });
 
+
+test("refused requests are counted and logged for the authz alert", async (t) => {
+  resetAuthzMetrics();
+  const { baseUrl } = await startApp(t);
+  await call(baseUrl, "/api/progress", { method: "PUT", headers: MEMBER, body: { key: "a#1", checked: true } });
+  await call(baseUrl, "/api/progress/import", { method: "POST", headers: MEMBER, body: { state: {} } });
+  await call(baseUrl, "/api/progress", {
+    headers: { "X-Forwarded-Tls-Client-Cert-Info": encodeURIComponent('Subject="CN=device1"') }
+  });
+  await call(baseUrl, "/api/progress", { method: "PUT", headers: ADMIN, body: { key: "a#1", checked: true } });
+  const metrics = (await call(baseUrl, "/metrics")).body;
+  assert.match(metrics, /homelab_authz_denied_total\{reason="forbidden",action="progress.write",user="bob",role="member"\} 1/);
+  assert.match(metrics, /homelab_authz_denied_total\{reason="forbidden",action="progress.import",user="bob",role="member"\} 1/);
+  assert.match(metrics, /homelab_authz_denied_total\{reason="unauthenticated",action="progress.read",user="",role=""\} 1/);
+  assert.doesNotMatch(metrics, /user="alice"/, "allowed actions are not counted");
+});

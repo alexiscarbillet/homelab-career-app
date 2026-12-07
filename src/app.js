@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import { identityFromRequest, userList } from "./identity.js";
+import { authzMetrics, identityFromRequest, recordDenied, userList } from "./identity.js";
 
 // The roadmap itself is an HTML file outside the image (ROADMAP_FILE; in the cluster a ConfigMap
 // from the private homelab-gitops repo), re-read when it changes; without ROADMAP_FILE the example
@@ -190,7 +190,7 @@ export function metricsText(database, dbPath) {
     "# TYPE homelab_career_db_query_duration_seconds gauge",
     `homelab_career_db_query_duration_seconds ${queryDuration}`,
     ""
-  ].join("\n");
+  ].join("\n") + authzMetrics();
 }
 
 function sendMetrics(response, database, dbPath) {
@@ -240,18 +240,23 @@ export function createApp({
     `).run(identity.user, identity.role, now, now);
   };
 
-  const requireIdentity = (request) => {
+  const pathOf = (request) => new URL(request.url, "http://localhost").pathname;
+
+  // action: a fixed route name for the authz metric ("progress.write", ...).
+  const requireIdentity = (request, action) => {
     const identity = identityFromRequest(request, env);
     if (!identity) {
+      recordDenied({ reason: "unauthenticated", action, path: pathOf(request) });
       throw new HttpError(401, "Open this page with your personal lab certificate.");
     }
     touchUser(identity);
     return identity;
   };
 
-  const requireWriter = (request) => {
-    const identity = requireIdentity(request);
+  const requireWriter = (request, action) => {
+    const identity = requireIdentity(request, action);
     if (!canWrite(identity)) {
+      recordDenied({ reason: "forbidden", action, identity, path: pathOf(request) });
       throw new HttpError(403, "Your certificate can read the roadmap but not change it.");
     }
     return identity;
@@ -275,15 +280,15 @@ export function createApp({
         return sendMetrics(response, database, dbPath);
       }
       if (request.method === "GET" && pathname === "/api/me") {
-        const identity = requireIdentity(request);
+        const identity = requireIdentity(request, "me.read");
         return sendJson(response, 200, { ...identity, canWrite: canWrite(identity) });
       }
       if (request.method === "GET" && pathname === "/api/progress") {
-        requireIdentity(request);
+        requireIdentity(request, "progress.read");
         return sendJson(response, 200, { checked: progress() });
       }
       if (request.method === "PUT" && pathname === "/api/progress") {
-        const identity = requireWriter(request);
+        const identity = requireWriter(request, "progress.write");
         const payload = await readJson(request);
         if (!validKey(payload?.key) || typeof payload?.checked !== "boolean") {
           throw new HttpError(400, "Send { key, checked }.");
@@ -302,7 +307,7 @@ export function createApp({
       // One-time import of the old per-browser progress (localStorage JSON { "<key>": true }).
       // Only adds ticks, never removes any.
       if (request.method === "POST" && pathname === "/api/progress/import") {
-        const identity = requireWriter(request);
+        const identity = requireWriter(request, "progress.import");
         const payload = await readJson(request);
         const state = payload?.state;
         if (!state || typeof state !== "object" || Array.isArray(state)) {
